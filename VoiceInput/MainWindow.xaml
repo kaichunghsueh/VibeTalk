@@ -1,0 +1,88 @@
+<Window x:Class="VoiceInput.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="語音輸入" Width="560" Height="580" MinWidth="460" MinHeight="520"
+        Background="#F3F6FB" Foreground="#17325E" FontFamily="Microsoft JhengHei UI" FontSize="14"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="20,9" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="#1F4FA3" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#17325E" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Background" Value="#6B7A94" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel>
+            <TextBlock Text="按快捷鍵，用說的輸入" FontSize="26" FontWeight="Bold" />
+            <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#405270"
+                       Text="把游標放在要輸入的位置，按 Ctrl + Shift + Space 開始說話，說完再按一次。" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Margin="0,20,0,0">
+            <Label Target="{Binding ElementName=ApiKey}" Padding="0,0,0,6" Foreground="#243A5E"
+                   Content="Gemini API 金鑰" />
+            <PasswordBox x:Name="ApiKey" Padding="8,7" BorderBrush="#8A9BB8" />
+            <CheckBox x:Name="RememberKey" Margin="0,10,0,0" Foreground="#243A5E" VerticalContentAlignment="Center"
+                      Content="在這台電腦記住金鑰（加密儲存）" Checked="OnRememberKeyChanged" Unchecked="OnRememberKeyChanged" />
+        </StackPanel>
+
+        <Border x:Name="StatusPanel" Grid.Row="2" Margin="0,16,0,0" Padding="14,11" Background="#E2EAF8">
+            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                       Text="準備好了。先貼上 API 金鑰，再切換到要輸入的視窗。" />
+        </Border>
+
+        <StackPanel Grid.Row="3" Margin="0,16,0,0" Orientation="Horizontal">
+            <Button x:Name="RecordButton" Style="{StaticResource PrimaryButton}" Content="開始錄音" Click="OnRecordClick" />
+            <Button x:Name="RetryButton" Margin="12,0,0,0" Visibility="Collapsed" Content="重試上一段" Click="OnRetryClick" />
+        </StackPanel>
+
+        <DockPanel Grid.Row="4" Margin="0,18,0,0">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                <Button x:Name="CopyButton" DockPanel.Dock="Right" Padding="12,4" IsEnabled="False"
+                        Content="複製" Click="OnCopyClick" />
+                <Label Target="{Binding ElementName=Result}" Padding="0" VerticalAlignment="Center"
+                       Foreground="#243A5E" FontWeight="Bold" Content="最近一次結果" />
+            </DockPanel>
+            <TextBox x:Name="Result" Padding="10" BorderBrush="#C4D0E4" FontSize="15" AcceptsReturn="True"
+                     TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
+        </DockPanel>
+
+        <TextBlock Grid.Row="5" Margin="0,14,0,0" TextWrapping="Wrap" FontSize="12.5" Foreground="#536581">
+            錄音會傳送給 Google。自動貼上會取代剪貼簿內容。每次最多錄 9 分鐘。
+            <LineBreak />
+            <Hyperlink Click="OnOpenUsageClick">查看用量和額度</Hyperlink>
+            <Run Text="　" />
+            <Hyperlink Click="OnOpenLogClick">開啟紀錄檔</Hyperlink>
+        </TextBlock>
+    </Grid>
+</Window>
