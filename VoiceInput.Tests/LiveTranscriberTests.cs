@@ -45,7 +45,7 @@ public sealed class LiveTranscriberTests
             return (setup, audio.ToArray());
         });
         var firstSegment = new TaskCompletionSource();
-        using var transcriber = new LiveTranscriber(" test-key ", new Preview(firstSegment), endpoint: server.Endpoint, timings: Fast);
+        using var transcriber = Gemini(server.Endpoint, " test-key ", new Preview(firstSegment));
         var first = Enumerable.Repeat((byte)1, 16000).ToArray();
         var second = Enumerable.Repeat((byte)2, 16000).ToArray();
         transcriber.AddAudio(first);
@@ -73,7 +73,7 @@ public sealed class LiveTranscriberTests
             await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, reason, default);
             return default;
         });
-        using var transcriber = new LiveTranscriber("test-key", endpoint: server.Endpoint, timings: Fast);
+        using var transcriber = Gemini(server.Endpoint);
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => transcriber.Result.WaitAsync(Timeout));
         StringAssert.Contains(error.Message, expected);
     }
@@ -89,7 +89,7 @@ public sealed class LiveTranscriberTests
             await FakeGemini.SendAsync(socket, reply);
             return default;
         });
-        using var transcriber = new LiveTranscriber("test-key", endpoint: server.Endpoint, timings: Fast);
+        using var transcriber = Gemini(server.Endpoint);
         transcriber.AddAudio(new byte[32000]);
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => transcriber.FinishAsync());
         StringAssert.Contains(error.Message, expected);
@@ -111,7 +111,7 @@ public sealed class LiveTranscriberTests
             return (setup, audio.ToArray());
         }, drops: 5);
         var connection = new ConnectionLog();
-        using var transcriber = new LiveTranscriber("test-key", connection: connection, endpoint: server.Endpoint, timings: Fast);
+        using var transcriber = Gemini(server.Endpoint, connection: connection);
         var first = Enumerable.Repeat((byte)1, 16000).ToArray();
         var second = Enumerable.Repeat((byte)2, 16000).ToArray();
         transcriber.AddAudio(first);
@@ -128,8 +128,7 @@ public sealed class LiveTranscriberTests
     public async Task ARecordingThatFailedOfflineCanBeSentAgain()
     {
         var offline = new Uri($"ws://localhost:{FakeGemini.FreePort()}/");
-        using var failed = new LiveTranscriber("test-key", endpoint: offline,
-            timings: Fast with { Offline = TimeSpan.FromMilliseconds(300) });
+        using var failed = Gemini(offline, timings: Fast with { Offline = TimeSpan.FromMilliseconds(300) });
         failed.AddAudio(new byte[16000]);
         failed.AddAudio(new byte[16000]);
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => failed.FinishAsync());
@@ -142,7 +141,7 @@ public sealed class LiveTranscriberTests
                 """{"serverContent":{"inputTranscription":{"text":"重試成功"},"turnComplete":true}}""");
             return default;
         });
-        using var retry = new LiveTranscriber("test-key", endpoint: server.Endpoint, timings: Fast);
+        using var retry = Gemini(server.Endpoint);
         foreach (var pcm in failed.Recording) retry.AddAudio(pcm);
         Assert.AreEqual(1.0, retry.RecordedSeconds);
         Assert.AreEqual("重試成功", await retry.FinishAsync());
@@ -158,7 +157,7 @@ public sealed class LiveTranscriberTests
                 """{"serverContent":{"inputTranscription":{"text":"感謝您的收看，如果喜歡這部影片，請記得按讚、訂閱並分享給朋友。"},"turnComplete":true}}""");
             return default;
         });
-        using var transcriber = new LiveTranscriber("test-key", endpoint: server.Endpoint, timings: Fast);
+        using var transcriber = Gemini(server.Endpoint);
         transcriber.AddAudio(new byte[25600]);
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => transcriber.FinishAsync());
         StringAssert.Contains(error.Message, "錄音太短");
@@ -173,8 +172,7 @@ public sealed class LiveTranscriberTests
             await Task.Delay(Timeout);
             return default;
         });
-        using var transcriber = new LiveTranscriber("test-key", endpoint: server.Endpoint,
-            timings: Fast with { Reply = TimeSpan.FromMilliseconds(300) });
+        using var transcriber = Gemini(server.Endpoint, timings: Fast with { Reply = TimeSpan.FromMilliseconds(300) });
         transcriber.AddAudio([1, 2]);
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(
             () => transcriber.FinishAsync());
@@ -184,6 +182,10 @@ public sealed class LiveTranscriberTests
     [TestMethod]
     public void ConvertsSimplifiedChineseUsingTaiwanWording() =>
         Assert.AreEqual("後天發郵件，頭髮和軟體 meeting 之後再說", TaiwanText.Convert("后天发邮件，头发和软件 meeting 之后再说"));
+
+    private static LiveTranscriber Gemini(Uri endpoint, string key = "test-key", IProgress<string>? preview = null,
+        IProgress<bool>? connection = null, LiveTimings? timings = null) =>
+        new(new GeminiService { Endpoint = endpoint }, new SpeechSettings(key), preview, connection, timings ?? Fast);
 
     private static async Task ListenUntilTheUserFinishes(WebSocket socket)
     {

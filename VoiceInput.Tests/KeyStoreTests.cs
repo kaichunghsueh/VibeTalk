@@ -4,31 +4,55 @@ using VoiceInput;
 namespace VoiceInput.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class KeyStoreTests
 {
-    [TestMethod]
-    public void RemembersTheKeyEncryptedAndForgetsItOnRequest()
+    [TestInitialize]
+    public void UseATemporaryFolder() => KeyStore.Folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+    [TestCleanup]
+    public void RemoveTheTemporaryFolder()
     {
-        KeyStore.FilePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "key.dat");
-        try
-        {
-            Assert.IsNull(KeyStore.Load());
-            Assert.IsTrue(KeyStore.Delete());
+        if (Directory.Exists(KeyStore.Folder)) Directory.Delete(KeyStore.Folder, true);
+    }
 
-            Assert.IsTrue(KeyStore.Save(" test-key "));
-            Assert.AreEqual("test-key", KeyStore.Load());
-            Assert.DoesNotContain("test-key", Encoding.UTF8.GetString(File.ReadAllBytes(KeyStore.FilePath)));
+    [TestMethod]
+    public void RemembersEachServicesKeyEncryptedAndForgetsOnlyTheOneAskedFor()
+    {
+        Assert.IsNull(KeyStore.Load("gemini"));
+        Assert.IsTrue(KeyStore.Delete("gemini"));
 
-            File.WriteAllText(KeyStore.FilePath, "damaged");
-            Assert.IsNull(KeyStore.Load());
+        Assert.IsTrue(KeyStore.Save("gemini", " gemini-key "));
+        Assert.IsTrue(KeyStore.Save("openai", "openai-key"));
+        Assert.AreEqual("gemini-key", KeyStore.Load("gemini"));
+        Assert.AreEqual("openai-key", KeyStore.Load("openai"));
+        foreach (var file in Directory.GetFiles(KeyStore.Folder))
+            Assert.DoesNotContain("-key", Encoding.UTF8.GetString(File.ReadAllBytes(file)));
 
-            Assert.IsTrue(KeyStore.Delete());
-            Assert.IsFalse(File.Exists(KeyStore.FilePath));
-        }
-        finally
-        {
-            var folder = Path.GetDirectoryName(KeyStore.FilePath)!;
-            if (Directory.Exists(folder)) Directory.Delete(folder, true);
-        }
+        Assert.IsTrue(KeyStore.Delete("openai"));
+        Assert.IsNull(KeyStore.Load("openai"));
+        Assert.AreEqual("gemini-key", KeyStore.Load("gemini"));
+    }
+
+    [TestMethod]
+    public void KeepsUsingTheKeySavedBeforeThereWasAChoiceOfService()
+    {
+        KeyStore.Save("gemini", "saved-earlier");
+        Assert.IsTrue(File.Exists(Path.Combine(KeyStore.Folder, "key.dat")));
+        Assert.AreEqual("gemini", AppSettings.Load().Service);
+    }
+
+    [TestMethod]
+    public void DamagedFilesFallBackInsteadOfFailing()
+    {
+        KeyStore.Save("gemini", "test-key");
+        File.WriteAllText(Path.Combine(KeyStore.Folder, "key.dat"), "damaged");
+        File.WriteAllText(Path.Combine(KeyStore.Folder, "settings.json"), "damaged");
+        Assert.IsNull(KeyStore.Load("gemini"));
+        Assert.AreEqual(new AppSettings(), AppSettings.Load());
+
+        var chosen = new AppSettings("azure", "eastasia", "cleaner");
+        chosen.Save();
+        Assert.AreEqual(chosen, AppSettings.Load());
     }
 }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -28,6 +29,9 @@ public partial class MainWindow : Window
     private Recorder? _recorder;
     private LiveTranscriber? _transcriber;
     private IReadOnlyList<byte[]>? _failedRecording;
+    private readonly Dictionary<SpeechService, string> _typedKeys = [];
+    private SpeechService _service = SpeechService.All[0];
+    private bool _showingService;
     private bool _processing;
     private nint _handle;
     private bool _explainedTray;
@@ -40,17 +44,59 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _polisher = new TextPolisher(_http);
-        if (KeyStore.Load() is { } savedKey)
-        {
-            ApiKey.Password = savedKey;
-            RememberKey.IsChecked = true;
-            Status.Text = "準備好了。切換到要輸入的視窗，按 Ctrl + Shift + Space 開始說話。";
-        }
+        var settings = AppSettings.Load();
+        AzureRegion.Text = settings.AzureRegion;
+        AzureCleanupModel.Text = settings.AzureCleanupModel;
+        _service = SpeechService.All.FirstOrDefault(service => service.Id == settings.Service) ?? _service;
+        _showingService = true;
+        ServiceList.ItemsSource = SpeechService.All;
+        ServiceList.SelectedItem = _service;
+        _showingService = false;
+        ShowService();
         _ = Task.Run(() => TaiwanText.Convert("预热"));
         _limit.Tick += async (_, _) => await StopAndTranscribeAsync();
     }
 
     public bool HasKey => ApiKey.Password.Length > 0;
+
+    private SpeechSettings CurrentSettings => new(ApiKey.Password, AzureRegion.Text, AzureCleanupModel.Text);
+
+    private void OnServiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_showingService || ServiceList.SelectedItem is not SpeechService selected) return;
+        _typedKeys[_service] = ApiKey.Password;
+        _service = selected;
+        SaveSettings();
+        ShowService();
+    }
+
+    private void ShowService()
+    {
+        var savedKey = KeyStore.Load(_service.Id);
+        _showingService = true;
+        ApiKey.Password = savedKey ?? _typedKeys.GetValueOrDefault(_service, "");
+        RememberKey.IsChecked = savedKey is not null;
+        _showingService = false;
+        ApiKeyLabel.Content = $"{_service.Name} API 金鑰";
+        AzurePanel.Visibility = _service.NeedsRegion ? Visibility.Visible : Visibility.Collapsed;
+        ServiceNote.Text = $"錄音會傳送給 {_service.Company}。{_service.CostNote}";
+        Status.Text = _service.FindSettingsProblem(CurrentSettings) ??
+            $"準備好了，使用 {_service.Name}。切換到要輸入的視窗，按 Ctrl + Shift + Space 開始說話。";
+    }
+
+    private void SaveSettings() => new AppSettings(_service.Id, AzureRegion.Text.Trim(), AzureCleanupModel.Text.Trim()).Save();
+
+    private void EnableServiceChoice(bool enabled)
+    {
+        ServiceList.IsEnabled = enabled;
+        ApiKey.IsEnabled = enabled;
+        RememberKey.IsEnabled = enabled;
+        AzurePanel.IsEnabled = enabled;
+    }
+
+    private void OnOpenKeyPageClick(object sender, RoutedEventArgs e) => OpenPage(_service.KeyPage);
+
+    private static void OpenPage(Uri page) => Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true });
 
     /// <summary>Creates the window handle, and with it the hotkey, without showing anything.</summary>
     public void StartHidden() => new WindowInteropHelper(this).EnsureHandle();
@@ -115,18 +161,18 @@ public partial class MainWindow : Window
 
     private void OnRememberKeyChanged(object sender, RoutedEventArgs e)
     {
+        if (_showingService) return;
         if (RememberKey.IsChecked == true) SaveKey();
-        else Status.Text = KeyStore.Delete() ? "已刪除這台電腦上儲存的金鑰。" : "刪除金鑰失敗，原因在紀錄檔。";
+        else Status.Text = KeyStore.Delete(_service.Id) ? "已刪除這台電腦上儲存的金鑰。" : "刪除金鑰失敗，原因在紀錄檔。";
     }
 
     private void SaveKey()
     {
-        if (ApiKey.Password.Trim().Length > 0 && !KeyStore.Save(ApiKey.Password))
+        if (ApiKey.Password.Trim().Length > 0 && !KeyStore.Save(_service.Id, ApiKey.Password))
             Status.Text = "沒辦法記住金鑰，原因在紀錄檔。";
     }
 
-    private void OnOpenUsageClick(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("https://aistudio.google.com/rate-limit") { UseShellExecute = true });
+    private void OnOpenUsageClick(object sender, RoutedEventArgs e) => OpenPage(_service.UsagePage);
 
     private void OnOpenLogClick(object sender, RoutedEventArgs e)
     {
@@ -168,25 +214,27 @@ public partial class MainWindow : Window
         _recorder = recorder;
         _transcriber = transcriber;
         _ = StopOnFailureAsync(transcriber);
-        _ = _polisher.WarmUpAsync();
+        _ = _polisher.WarmUpAsync(_service, CurrentSettings);
         _limit.Start();
-        Title = "● 錄音中 - 語音輸入";
+        Title = "● 錄音中 - Vibe Talk";
         DictationStateChanged?.Invoke(DictationState.Recording);
         StatusPanel.Background = RecordingBrush;
         Log.Write("開始錄音");
         Status.Text = RecordingStatus;
         RecordButton.Content = "停止錄音";
         RetryButton.IsEnabled = false;
+        EnableServiceChoice(false);
         if (RememberKey.IsChecked == true) SaveKey();
+        SaveSettings();
     }
 
     private LiveTranscriber CreateTranscriber()
     {
         LiveTranscriber? created = null;
-        created = new LiveTranscriber(ApiKey.Password,
+        created = new LiveTranscriber(_service, CurrentSettings,
             new Progress<string>(text =>
             {
-                if (_transcriber == created) Result.Text = TaiwanText.Convert(text);
+                if (_transcriber == created) Result.Text = ToTaiwanText(text);
             }),
             new Progress<bool>(connected =>
             {
@@ -194,6 +242,8 @@ public partial class MainWindow : Window
             }));
         return created;
     }
+
+    private string ToTaiwanText(string text) => _service.WritesTraditionalChinese ? text : TaiwanText.Convert(text);
 
     private void ShowConnection(bool connected) => Status.Text = (connected, _recorder is not null) switch
     {
@@ -247,24 +297,24 @@ public partial class MainWindow : Window
     {
         var waited = Stopwatch.StartNew();
         _processing = true;
-        Title = "整理中 - 語音輸入";
+        Title = "整理中 - Vibe Talk";
         DictationStateChanged?.Invoke(DictationState.Processing);
         StatusPanel.Background = IdleBrush;
         Status.Text = recorder is null ? "正在重試上一段錄音。" : ProcessingStatus;
         RecordButton.Content = "整理中…";
         RecordButton.IsEnabled = false;
         RetryButton.IsEnabled = false;
+        EnableServiceChoice(false);
         try
         {
             if (recorder is not null)
                 using (recorder) await recorder.StopAsync();
-            var apiKey = ApiKey.Password;
-            var draft = TaiwanText.Convert(await transcriber.FinishAsync());
+            var draft = ToTaiwanText(await transcriber.FinishAsync());
             SetFailedRecording(null);
             Result.Text = draft;
-            var result = await _polisher.PolishAsync(apiKey, draft, TextPolisher.LimitFor(draft), SecondRequestAfter);
-            await DeliverAsync(TaiwanText.Convert(result.Text), waited.Elapsed, paste: recorder is not null);
-            if (!result.Polished) Status.Text += "（第二道整理沒趕上，這次只去掉明顯的贅字。）";
+            var result = await _polisher.PolishAsync(_service, CurrentSettings, draft, TextPolisher.LimitFor(draft), SecondRequestAfter);
+            await DeliverAsync(ToTaiwanText(result.Text), waited.Elapsed, paste: recorder is not null);
+            if (!result.Polished && _service.HasCleanupModel(CurrentSettings)) Status.Text += "（第二道整理沒有完成，這次只去掉明顯的贅字。）";
         }
         catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
@@ -284,11 +334,12 @@ public partial class MainWindow : Window
             transcriber.Dispose();
             _transcriber = null;
             _processing = false;
-            Title = "語音輸入";
+            Title = "Vibe Talk";
             DictationStateChanged?.Invoke(DictationState.Idle);
             RecordButton.Content = "開始錄音";
             RecordButton.IsEnabled = true;
             RetryButton.IsEnabled = true;
+            EnableServiceChoice(true);
         }
     }
 
@@ -297,7 +348,7 @@ public partial class MainWindow : Window
         // An accidental double press must not replace a longer recording that is still waiting to be sent.
         if (transcriber.RecordedSeconds < 1) return "";
         SetFailedRecording(transcriber.Recording);
-        return "錄音還留著，可以到語音輸入的視窗按「重試上一段」。";
+        return "錄音還留著，可以到 Vibe Talk 的視窗按「重試上一段」。";
     }
 
     private void SetFailedRecording(IReadOnlyList<byte[]>? recording)
@@ -314,7 +365,7 @@ public partial class MainWindow : Window
         if (!TryCopy(text))
         {
             Log.Write("沒有貼上：剪貼簿被占用");
-            Alert("剪貼簿正被其他程式使用，沒有自動貼上。可以到語音輸入的視窗按「複製」再試一次。");
+            Alert("剪貼簿正被其他程式使用，沒有自動貼上。可以到 Vibe Talk 的視窗按「複製」再試一次。");
             return;
         }
         if (!paste)

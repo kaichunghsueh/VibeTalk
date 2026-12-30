@@ -82,7 +82,7 @@ public sealed class TextPolisherTests
     private static Task<PolishedText> Polish(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) =>
         new TextPolisher(new HttpClient(new StubHandler(respond))).PolishAsync(
-            "test-key", Raw, limit: TimeSpan.FromMilliseconds(500), secondRequestAfter: TimeSpan.FromMilliseconds(50));
+            new GeminiService(), new SpeechSettings("test-key"), Raw, limit: TimeSpan.FromMilliseconds(500), secondRequestAfter: TimeSpan.FromMilliseconds(50));
 
     private static HttpResponseMessage Reply(string text) => new(HttpStatusCode.OK)
     {

@@ -4,18 +4,19 @@ using System.Text;
 
 namespace VoiceInput;
 
-/// <summary>Keeps the API key encrypted with Windows DPAPI, readable only by the same Windows account.</summary>
+/// <summary>Keeps each service's API key encrypted with Windows DPAPI, readable only by the same Windows account.</summary>
 public static class KeyStore
 {
-    public static string FilePath { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoiceInput", "key.dat");
+    public static string Folder { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VoiceInput");
 
-    public static string? Load()
+    public static string? Load(string service)
     {
         try
         {
-            return File.Exists(FilePath)
-                ? Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(FilePath), null, DataProtectionScope.CurrentUser))
+            var path = PathFor(service);
+            return File.Exists(path)
+                ? Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser))
                 : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
@@ -25,12 +26,12 @@ public static class KeyStore
         }
     }
 
-    public static bool Save(string apiKey)
+    public static bool Save(string service, string apiKey)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllBytes(FilePath,
+            Directory.CreateDirectory(Folder);
+            File.WriteAllBytes(PathFor(service),
                 ProtectedData.Protect(Encoding.UTF8.GetBytes(apiKey.Trim()), null, DataProtectionScope.CurrentUser));
             return true;
         }
@@ -41,11 +42,11 @@ public static class KeyStore
         }
     }
 
-    public static bool Delete()
+    public static bool Delete(string service)
     {
         try
         {
-            File.Delete(FilePath);
+            File.Delete(PathFor(service));
             return true;
         }
         catch (DirectoryNotFoundException)
@@ -58,4 +59,8 @@ public static class KeyStore
             return false;
         }
     }
+
+    // Gemini was the only service before there was a choice, so its key keeps the original file name.
+    private static string PathFor(string service) =>
+        Path.Combine(Folder, service == "gemini" ? "key.dat" : $"key-{service}.dat");
 }

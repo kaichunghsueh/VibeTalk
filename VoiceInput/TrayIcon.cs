@@ -1,14 +1,13 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace VoiceInput;
 
 public sealed class TrayIcon : IDisposable
 {
-    private readonly Icon _idle = DrawMicrophone(Color.FromArgb(0x1F, 0x4F, 0xA3));
-    private readonly Icon _recording = DrawMicrophone(Color.FromArgb(0xC6, 0x28, 0x28));
-    private readonly Icon _processing = DrawMicrophone(Color.FromArgb(0x6B, 0x7A, 0x94));
+    private readonly Icon _idle = Load("app");
+    private readonly Icon _recording = Load("recording");
+    private readonly Icon _processing = Load("processing");
     private readonly NotifyIcon _icon = new();
 
     public TrayIcon(Action open, Action exit)
@@ -34,12 +33,12 @@ public sealed class TrayIcon : IDisposable
 
     public void Show(DictationState state) => (_icon.Icon, _icon.Text) = state switch
     {
-        DictationState.Recording => (_recording, "語音輸入：錄音中"),
-        DictationState.Processing => (_processing, "語音輸入：整理中"),
-        _ => (_idle, "語音輸入：按 Ctrl + Shift + Space 開始說話"),
+        DictationState.Recording => (_recording, "Vibe Talk：錄音中"),
+        DictationState.Processing => (_processing, "Vibe Talk：整理中"),
+        _ => (_idle, "Vibe Talk：按 Ctrl + Shift + Space 開始說話"),
     };
 
-    public void Notify(string message) => _icon.ShowBalloonTip(5000, "語音輸入", message, ToolTipIcon.None);
+    public void Notify(string message) => _icon.ShowBalloonTip(5000, "Vibe Talk", message, ToolTipIcon.None);
 
     public void Dispose()
     {
@@ -51,20 +50,10 @@ public sealed class TrayIcon : IDisposable
         _processing.Dispose();
     }
 
-    private static Icon DrawMicrophone(Color background)
+    private static Icon Load(string name)
     {
-        using var bitmap = new Bitmap(32, 32);
-        using (var canvas = Graphics.FromImage(bitmap))
-        using (var fill = new SolidBrush(background))
-        using (var body = new Pen(Color.White, 8) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-        using (var stand = new Pen(Color.White, 2.5f))
-        {
-            canvas.SmoothingMode = SmoothingMode.AntiAlias;
-            canvas.FillEllipse(fill, 0, 0, 31, 31);
-            canvas.DrawLine(body, 15.5f, 10, 15.5f, 15);
-            canvas.DrawArc(stand, 8.5f, 8, 14, 14, 0, 180);
-            canvas.DrawLine(stand, 15.5f, 22, 15.5f, 27);
-        }
-        return Icon.FromHandle(bitmap.GetHicon());
+        var resource = System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/Assets/{name}.ico"));
+        using var stream = resource.Stream;
+        return new Icon(stream, SystemInformation.SmallIconSize);
     }
 }
